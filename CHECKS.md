@@ -41,7 +41,7 @@ Two real issues found and fixed during testing:
 - No external references in `game/`: grep for `http://`, `https://` and
   `//host` returns nothing. The only `http://` strings in the repo are the
   kit's own `serve.ts` localhost dev server and the README's localhost URLs.
-- `game/index.html` 839 bytes (≤ 1 MiB); `game/` 41,283 bytes in 8 files
+- `game/index.html` 839 bytes (≤ 1 MiB); `game/` 43,970 bytes in 8 files
   (≤ 48 MiB, ≤ 993 files); 0 symlinks; no `node_modules`; no build step.
 - `serve.ts` verified live: `node serve.ts` serves `/` (200, 839 B),
   `/src/main.js` (200) and `/?shot=start&seed=1` (200).
@@ -57,6 +57,13 @@ Two real issues found and fixed during testing:
 - Run twice from two separate copies: both `dossier.json` files
   sha256 `380c383fb61e1c1ba6abf734e1deb1b872fe466bb1208746b6c44c31398863b4`
   — BYTE-IDENTICAL. `game/` identical too.
+- Rebuilt 2026-12-07 09:50 after the §6 render fixes, this time with the
+  real four screenshots (same /tmp procedure, fresh copies
+  `/tmp/space-out-test` and `/tmp/space-out-test2`): BUILD OK in both.
+  `dossier.json` 448,497 bytes, both runs sha256
+  `2c426f0590180bcb91674678e681ee63033482f9615107eebea855b9a35030f1`
+  — BYTE-IDENTICAL. (Hash differs from the earlier run because the
+  screenshots are now the real ones, not the kit starter stand-ins.)
 
 ## 4. Screenshot scenes (`shots.json`, seed 1)
 
@@ -67,16 +74,64 @@ Two real issues found and fixed during testing:
 | 3-discovery.jpg | `?shot=discovery&seed=1` | Just-scanned Pyralis, discovery banner + log |
 | 4-end.jpg | `?shot=end&seed=1` | Mission complete, 610 cr, 6/6 worlds, summary list |
 
-## 5. Known gaps — screenshots pending
+## 5. Real screenshots — in place and eyeballed
 
-`screenshots/` in the repo is intentionally EMPTY. Real screenshots of the
-game's own code must be taken in a desktop browser at the four URLs above
-(1280×720, each ≤ 256 KiB, long side ≤ 1280, short side ≥ 480) and placed
-in `screenshots/` as `1-start.jpg`, `2-play.jpg`, `3-discovery.jpg`,
-`4-end.jpg` before submission. The kit starter's screenshots were used only
-as temporary stand-ins in the /tmp build test and are not in the repo.
-The game code itself is fully verified by the playthrough tests above, and
-the staged scenes were verified to render (renderer smoke test) — but no
-pixels have been eyeballed in a real browser yet. Retake/verify the shots
-in a real browser before submitting; the `?shot=` scenes are deterministic
-(seed 1), so the frames will match what the playtest staged.
+`screenshots/` now holds the real shots of the game's own code, taken in a
+desktop browser at the four URLs above (1280×720 JPEG, each ≤ 256 KiB),
+retaken 2026-12-07 09:49 after the §6 render fixes with
+`hidden_files/shot-tools/shoot.mjs` (no page errors):
+
+| Shot | Size | Staged state |
+|---|---|---|
+| 1-start.jpg | 76,513 B | Title + how-to-play over the map, fuel 100 |
+| 2-play.jpg | 75,986 B | Mid-flight, 3 surveyed, 180 cr, fuel 49, log entries |
+| 3-discovery.jpg | 76,167 B | Just-scanned Pyralis, discovery banner + log |
+| 4-end.jpg | 72,830 B | Mission complete, 610 cr, 6/6 worlds, summary list |
+
+## 6. Visual fixes — eyeballed defects, fixed in `game/src/render.js` only
+
+No gameplay, rules or staged shot states changed. All 12 playtests still
+pass (§1), `node --check` still OK on all 7 modules, still no `http://` /
+`https://` in `game/`.
+
+1. **Discovery-log lines clipped at the panel's right edge** — the old code
+   drew `line.slice(0, 46)` unmeasured; the longest line is 323 px wide
+   against a 276 px inner width. Fixed: `drawLogPanel` now word-wraps every
+   line with `ctx.measureText` (continuation lines indented 14 px), keeps
+   whole entries newest-first inside the same 8-row budget, and falls back
+   to a proper `…` ellipsis for any single word wider than the panel
+   (`wrapLogLine` / `ellipsize`). The panel was also narrowed
+   (`LOG_WIDTH` 300 → 280, left edge now 988) so Thessa's resource line
+   ("Abyssal kelp forests", ends ~975 at seed 1) clears it. Verified in
+   2-play.jpg: every log line fits inside the panel, full discovery names
+   and credit values readable ("Surveyed Thessa — Abyssal kelp forests
+   (+60 cr)" wraps with "(+60 cr)" on the indented continuation line);
+   Thessa's resource line is fully visible.
+2. **Discovery banner overlapped planet labels** — the old banner sat at
+   y 92–138, covering "✓ Pyralis" (3-discovery.jpg) and the end panel's top
+   edge (4-end.jpg). Fixed: `drawFlash` now draws bottom-centre at
+   y 648–694, above the footer hint line (baseline 706), sized to the
+   measured text (≤ 760 px), and `draw` suppresses it entirely on the end
+   screen. Verified in 3-discovery.jpg: the banner sits clear of all
+   planet labels with the hint line fully legible beneath it; in 4-end.jpg
+   there is no banner and the MISSION COMPLETE panel is the focus, with
+   "✓ Pyralis" fully visible.
+3. **Scan progress bar overlapped the planet name** — the old bar sat at
+   planet.y − radius − 34, overlapping the name label at −radius − 10.
+   Fixed: `drawScanRange` now draws the label and bar below the planet's
+   resource line (label baseline +radius + 34, bar +radius + 40 to +58).
+   Verified in 2-play.jpg: "Vireo" and "Jungle world" are fully clear;
+   "SCANNING VIREO… 39%" and its bar sit underneath them.
+
+Per-shot check after the fix (all four re-read at 1280×720): no text is
+clipped at any panel edge; the banner covers no planet label; the scan bar
+covers no planet name; every shot still shows the HUD (fuel / credits /
+clock / surveyed), the map, and the log where applicable. 1-start.jpg is
+byte-identical to before the fix, as expected — no title-screen rendering
+changed.
+
+Known, out-of-scope observations left as-is: the ship sprite can sit on a
+planet's name label while parked there (3-discovery.jpg, "✓ Pyralis"); the
+end screen dims the map behind the panel, so off-panel labels read faint;
+the log now shows the newest ~4–5 entries in the play shot instead of 8,
+because wrapped entries use two rows each within the same 8-row budget.

@@ -11,7 +11,7 @@ export const SCREEN_PAUSED = 'paused';
 export const SCREEN_OVER = 'over';
 
 const HUD_HEIGHT = 46;
-const LOG_WIDTH = 300;
+const LOG_WIDTH = 280; // Narrow enough that Thessa's resource line (ends ~975 at seed 1) clears the panel's left edge (988).
 
 function fuelColor(fuel) {
   if (fuel <= FUEL.lowWarning) return PALETTE.fuelEmpty;
@@ -159,16 +159,20 @@ export function createRenderer(canvas) {
     ctx.stroke();
     ctx.setLineDash([]);
     const fraction = scan.progress / SCAN.seconds;
+    // Below the planet's resource line, clear of its name: the resource
+    // baseline is planet.y + radius + 17, so the label sits at +34 and the
+    // bar starts at +40.
+    const barTop = planet.y + planet.radius + 40;
     ctx.fillStyle = PALETTE.panel;
-    ctx.fillRect(planet.x - 70, planet.y - planet.radius - 34, 140, 20);
+    ctx.fillRect(planet.x - 70, barTop, 140, 18);
     ctx.strokeStyle = PALETTE.scanRing;
-    ctx.strokeRect(planet.x - 70, planet.y - planet.radius - 34, 140, 20);
+    ctx.strokeRect(planet.x - 70, barTop, 140, 18);
     ctx.fillStyle = PALETTE.scanRing;
-    ctx.fillRect(planet.x - 68, planet.y - planet.radius - 32, 136 * fraction, 16);
+    ctx.fillRect(planet.x - 68, barTop + 2, 136 * fraction, 14);
     ctx.font = `600 11px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = PALETTE.text;
-    ctx.fillText(`SCANNING ${planet.name.toUpperCase()}… ${Math.round(fraction * 100)}%`, planet.x, planet.y - planet.radius - 38);
+    ctx.fillText(`SCANNING ${planet.name.toUpperCase()}… ${Math.round(fraction * 100)}%`, planet.x, planet.y + planet.radius + 34);
   }
 
   function drawWaypoint(game) {
@@ -225,6 +229,42 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** Shorten one word with a proper ellipsis so it never crosses the panel edge. */
+  function ellipsize(text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    let clipped = text;
+    while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+      clipped = clipped.slice(0, -1);
+    }
+    return `${clipped}…`;
+  }
+
+  /**
+   * Word-wrap one log line to the measured width. The first line may use
+   * `firstWidth`; continuation lines are indented, so they get `restWidth`.
+   * Returns [{ text, indent }] — indent 0 for the first line, 14 after.
+   */
+  function wrapLogLine(text, firstWidth, restWidth) {
+    const words = text.split(' ');
+    const lines = [];
+    let current = '';
+    let width = firstWidth;
+    for (const word of words) {
+      const trial = current ? `${current} ${word}` : word;
+      if (ctx.measureText(trial).width <= width) {
+        current = trial;
+        continue;
+      }
+      if (current) {
+        lines.push({ text: current, indent: lines.length === 0 ? 0 : 14 });
+        width = restWidth;
+      }
+      current = ctx.measureText(word).width <= width ? word : ellipsize(word, width);
+    }
+    if (current) lines.push({ text: current, indent: lines.length === 0 ? 0 : 14 });
+    return lines;
+  }
+
   function drawLogPanel(game) {
     const x = FIELD.width - LOG_WIDTH - 12;
     const y = HUD_HEIGHT + 12;
@@ -244,25 +284,42 @@ export function createRenderer(canvas) {
       ctx.fillText('No discoveries yet.', x + 12, y + 48);
       ctx.fillText('Fly to a planet and scan it.', x + 12, y + 66);
     } else {
-      lines.forEach((line, i) => {
+      // Every line is measured and word-wrapped to the panel's inner width,
+      // so no text ever crosses the panel border. The row budget is 8 rows
+      // of 19 px; whole entries are kept newest-first until it is full.
+      const innerWidth = LOG_WIDTH - 24;
+      const maxRows = 8;
+      const rows = [];
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const wrapped = wrapLogLine(lines[i], innerWidth, innerWidth - 14);
+        if (rows.length + wrapped.length > maxRows) break;
+        rows.unshift(...wrapped);
+      }
+      rows.forEach((row, i) => {
         ctx.fillStyle = PALETTE.logText;
-        ctx.fillText(line.slice(0, 46), x + 12, y + 48 + i * 19);
+        ctx.fillText(row.text, x + 12 + row.indent, y + 48 + i * 19);
       });
     }
   }
 
   function drawFlash(game) {
     if (!game.flash) return;
+    // Bottom-centre, above the footer hint line (banner 648–694, hint at
+    // 706). No planet label reaches this band in x: the lowest resource
+    // line, Ostryn's, sits at x ≲ 250 while the banner is centred.
     ctx.globalAlpha = Math.min(1, game.flash.timer);
     ctx.fillStyle = PALETTE.panel;
-    const width = 560;
-    ctx.fillRect((FIELD.width - width) / 2, 92, width, 46);
-    ctx.strokeStyle = PALETTE.accent;
-    ctx.strokeRect((FIELD.width - width) / 2, 92, width, 46);
     ctx.font = `700 17px ${FONT}`;
+    const width = Math.min(760, Math.ceil(ctx.measureText(game.flash.text).width) + 48);
+    const height = 46;
+    const bx = (FIELD.width - width) / 2;
+    const by = FIELD.height - 14 - 12 - height;
+    ctx.fillRect(bx, by, width, height);
+    ctx.strokeStyle = PALETTE.accent;
+    ctx.strokeRect(bx, by, width, height);
     ctx.textAlign = 'center';
     ctx.fillStyle = PALETTE.accent;
-    ctx.fillText(game.flash.text, FIELD.width / 2, 121);
+    ctx.fillText(game.flash.text, FIELD.width / 2, by + 29);
     ctx.globalAlpha = 1;
   }
 
@@ -356,7 +413,9 @@ export function createRenderer(canvas) {
     drawScanRange(game);
     drawHud(game);
     if (game.screen === SCREEN_PLAY || game.screen === SCREEN_PAUSED) drawLogPanel(game);
-    drawFlash(game);
+    // The banner is suppressed on the end screen: the MISSION COMPLETE
+    // panel is the focus there, and the banner used to cover its top edge.
+    if (game.screen === SCREEN_PLAY || game.screen === SCREEN_PAUSED) drawFlash(game);
     if (game.screen === SCREEN_PLAY) drawHint(game);
     if (game.screen === SCREEN_TITLE) drawTitle(game, best);
     else if (game.screen === SCREEN_PAUSED) drawPaused();
